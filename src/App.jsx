@@ -493,7 +493,7 @@ function calcMarcasResumen(players, marcas) {
   return eventos.sort((a,b) => a.hole - b.hole);
 }
 
-// Agrupa eventos de marcas por jugador: [{name, count, ptsTotal}] ordenado por ptsTotal desc
+// Agrupa eventos de marcas por jugador: [{name, count, ptsTotal}] ordenado por count desc
 function calcMarcasOtorgadas(eventos) {
   const map = {};
   eventos.forEach(ev => {
@@ -501,7 +501,15 @@ function calcMarcasOtorgadas(eventos) {
     map[ev.playerName].count += 1;
     map[ev.playerName].ptsTotal += (ev.pts ?? 1);
   });
-  return Object.values(map).sort((a,b) => b.ptsTotal - a.ptsTotal);
+  return Object.values(map).sort((a,b) => b.count - a.count || b.ptsTotal - a.ptsTotal);
+}
+
+// Cuántos jugadores participan en marcas (para calcular cobro por marca)
+function nActivosMarcas(players) {
+  const arr = Array.isArray(players) ? players : Object.values(players||{});
+  return arr.filter(p => p != null && typeof p === "object"
+    && p.opts?.score !== false
+    && p.opts?.marcas !== false).length || arr.filter(p => p != null && typeof p === "object").length;
 }
 
 // Cuenta marcas otorgadas (eventos planos) por jugador — cada marca vale $marcaVal fijo
@@ -523,19 +531,24 @@ function calcMarcasCount(players, marcas) {
 
 function calcMarcasMoney(players, marcas, marcaVal) {
   const safeP = players.map(p => p != null && typeof p === "object" ? p : { opts:{score:false,marcas:false} });
-  // Puntos ponderados: HiO=10, eagle=6, birdie=2, etc. — cada punto vale $marcaVal
+  // Puntos ponderados: birdie=2pts, eagle=6pts, HiO=10pts, oyes/regulation/ventaja=1pt cada uno
+  // Cada punto vale $marcaVal; cada jugador paga $marcaVal por cada punto del ganador
   const pts = calcMarcasPts(safeP, marcas);
   const playsMarcas = safeP.map(p => {
     if (p.opts?.score === false) return false;
     return p.opts ? p.opts.marcas !== false : true;
   });
+  const nActivos = playsMarcas.filter(Boolean).length;
   return safeP.map((_, i) => {
     if (!playsMarcas[i]) return 0;
-    let b = 0;
-    safeP.forEach((_, j) => {
-      if (i !== j && playsMarcas[j]) { b += pts[i]*marcaVal; b -= pts[j]*marcaVal; }
-    });
-    return b;
+    // Cobro: mis puntos × $marcaVal × (n-1 jugadores que me pagan)
+    const cobro = pts[i] * marcaVal * (nActivos - 1);
+    // Pago: por cada punto de los demás, pago $marcaVal
+    const pago = safeP.reduce((acc, _, j) => {
+      if (i !== j && playsMarcas[j]) acc += pts[j] * marcaVal;
+      return acc;
+    }, 0);
+    return cobro - pago;
   });
 }
 
@@ -917,9 +930,11 @@ function SpectatorView({ rondaId }) {
           </Card>
 
           {histData.marcas && histData.playerNames && (() => {
-            const eventos = calcMarcasResumen(histData.playerNames.map((n,i)=>({name:n, opts:histData.playerOptsArr?.[i]})), histData.marcas);
+            const psHist = histData.playerNames.map((n,i)=>({name:n, opts:histData.playerOptsArr?.[i]}));
+            const eventos = calcMarcasResumen(psHist, histData.marcas);
             const otorgadas = calcMarcasOtorgadas(eventos);
             const marcaValHist = histData.marcaVal ?? 10;
+            const nActHist = Math.max(nActivosMarcas(psHist), 1);
             return eventos.length > 0 ? (
               <Card>
                 <SLabel>⭐ Resumen de marcas</SLabel>
@@ -930,8 +945,8 @@ function SpectatorView({ rondaId }) {
                     {otorgadas.map((o,i) => (
                       <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
                         <div style={{ flex:1, fontSize:12, fontWeight:600 }}>{o.name}</div>
-                        <div style={{ fontSize:11, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
-                        <div style={{ fontSize:12, fontWeight:700, color:D.gold, minWidth:52, textAlign:"right" }}>${(o.ptsTotal * marcaValHist).toFixed(0)}</div>
+                        <div style={{ fontSize:11, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""}</div>
+                        <div style={{ fontSize:12, fontWeight:700, color:D.gold, minWidth:52, textAlign:"right" }}>+${(o.ptsTotal * marcaValHist * (nActHist-1)).toFixed(0)}</div>
                       </div>
                     ))}
                   </div>
@@ -1213,6 +1228,7 @@ function SpectatorView({ rondaId }) {
           const eventos = calcMarcasResumen(players, marcas);
           const otorgadas = calcMarcasOtorgadas(eventos);
           const marcaValEf = marcaVal ?? 10;
+          const nActEf = Math.max(nActivosMarcas(players), 1);
           return eventos.length > 0 ? (
             <Card>
               <SLabel>⭐ Resumen de marcas</SLabel>
@@ -1222,8 +1238,8 @@ function SpectatorView({ rondaId }) {
                   {otorgadas.map((o,i) => (
                     <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
                       <div style={{ flex:1, fontSize:12, fontWeight:600 }}>{o.name}</div>
-                      <div style={{ fontSize:11, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
-                      <div style={{ fontSize:12, fontWeight:700, color:D.gold, minWidth:52, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                      <div style={{ fontSize:11, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""}</div>
+                      <div style={{ fontSize:12, fontWeight:700, color:D.gold, minWidth:52, textAlign:"right" }}>+${(o.ptsTotal * marcaValEf * (nActEf-1)).toFixed(0)}</div>
                     </div>
                   ))}
                 </div>
@@ -3407,6 +3423,7 @@ function TorneoSpectator({ torneoId, appStyle, isAdmin = false, canClose = false
                 const eventos = calcMarcasResumen(gPlayersClean, gMarcas);
                 const otorgadas = calcMarcasOtorgadas(eventos);
                 const marcaValEf = torneo.marcaVal ?? 10;
+                const nActG = Math.max(nActivosMarcas(gPlayersClean), 1);
                 return eventos.length > 0 ? (
                   <div style={{ marginTop:10, paddingTop:10, borderTop:`1px solid ${D.border}` }}>
                     <div style={{ fontSize:10, fontWeight:700, color:D.gold, textTransform:"uppercase", letterSpacing:1, marginBottom:6 }}>⭐ Marcas</div>
@@ -3417,8 +3434,8 @@ function TorneoSpectator({ torneoId, appStyle, isAdmin = false, canClose = false
                         {otorgadas.map((o,i) => (
                           <div key={i} style={{ display:"flex", alignItems:"center", gap:6, padding:"3px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
                             <div style={{ flex:1, fontSize:11, fontWeight:600 }}>{o.name}</div>
-                            <div style={{ fontSize:10, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
-                            <div style={{ fontSize:11, fontWeight:700, color:D.gold, minWidth:44, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                            <div style={{ fontSize:10, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""}</div>
+                            <div style={{ fontSize:11, fontWeight:700, color:D.gold, minWidth:44, textAlign:"right" }}>+${(o.ptsTotal * marcaValEf * (nActG-1)).toFixed(0)}</div>
                           </div>
                         ))}
                       </div>
@@ -10224,6 +10241,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [savedRonda, setSavedRonda] = useState(null);
   const [nombreRonda, setNombreRonda] = useState("");
+  const [ventajaMarcasLocal, setVentajaMarcasLocal] = useState(false);
   const [historial, setHistorial] = useState([]);
   const [historialTorneos, setHistorialTorneos] = useState([]);
   const [expandedHist, setExpandedHist] = useState(null);
@@ -10469,6 +10487,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
     const ps = dir.filter(p => sel.has(p.id)).map(p => ({
       ...p,
       opts: playerOpts[p.id] || {score:true, marcas:true, tarjetas:true},
+      ...(ventajaMarcasLocal ? { marcasVentaja: marcasVentajaPorHC(p.hc ?? 0) } : {}),
     }));
     const basePares = CAMPOS[campo].pares || Array(18).fill(4);
     const p = basePares.slice(0, nHoles);
@@ -11312,9 +11331,11 @@ function AdminApp({ onExit, torneoConfig = null }) {
                   ))}
 
                   {r.marcas && r.playerNames && (() => {
-                    const eventos = calcMarcasResumen(r.playerNames.map((n,i)=>({name:n, opts:r.playerOptsArr?.[i]})), r.marcas);
+                    const psR = r.playerNames.map((n,i)=>({name:n, opts:r.playerOptsArr?.[i]}));
+                    const eventos = calcMarcasResumen(psR, r.marcas);
                     const otorgadas = calcMarcasOtorgadas(eventos);
                     const marcaValEf = r.marcaVal ?? 10;
+                    const nActR = Math.max(nActivosMarcas(psR), 1);
                     return eventos.length > 0 ? (
                       <div style={{ marginTop:12 }}>
                         <div style={{ fontSize:11, fontWeight:700, color:D.textSub, marginBottom:6, textTransform:"uppercase", letterSpacing:1 }}>⭐ Resumen de marcas</div>
@@ -11324,8 +11345,8 @@ function AdminApp({ onExit, torneoConfig = null }) {
                             {otorgadas.map((o,i) => (
                               <div key={i} style={{ display:"flex", alignItems:"center", gap:6, padding:"3px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
                                 <div style={{ flex:1, fontSize:11, fontWeight:600 }}>{o.name}</div>
-                                <div style={{ fontSize:10, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
-                                <div style={{ fontSize:11, fontWeight:700, color:D.gold, minWidth:44, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                                <div style={{ fontSize:10, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""}</div>
+                                <div style={{ fontSize:11, fontWeight:700, color:D.gold, minWidth:44, textAlign:"right" }}>+${(o.ptsTotal * marcaValEf * (nActR-1)).toFixed(0)}</div>
                               </div>
                             ))}
                           </div>
@@ -11577,10 +11598,11 @@ function AdminApp({ onExit, torneoConfig = null }) {
                                 )}
                                 {/* Marcas */}
                                 {rf.marcas && rf.playerNames && (() => {
-                                  const ps = rf.playerNames.map(name=>({name,opts:{marcas:true}}));
-                                  const eventos = calcMarcasResumen(ps, rf.marcas);
+                                  const psRf = rf.playerNames.map(name=>({name,opts:{marcas:true}}));
+                                  const eventos = calcMarcasResumen(psRf, rf.marcas);
                                   const otorgadas = calcMarcasOtorgadas(eventos);
                                   const marcaValEf = rf.marcaVal ?? 10;
+                                  const nActRf = Math.max(nActivosMarcas(psRf), 1);
                                   return eventos.length > 0 ? (
                                     <div style={{ marginTop:8 }}>
                                       <div style={{ fontSize:10, fontWeight:700, color:D.textSub, marginBottom:4, textTransform:"uppercase" }}>⭐ Marcas</div>
@@ -11590,8 +11612,8 @@ function AdminApp({ onExit, torneoConfig = null }) {
                                           {otorgadas.map((o,i) => (
                                             <div key={i} style={{ display:"flex", alignItems:"center", gap:6, padding:"2px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
                                               <div style={{ flex:1, fontSize:10, fontWeight:600 }}>{o.name}</div>
-                                              <div style={{ fontSize:9, color:D.textSub }}>{o.count}x</div>
-                                              <div style={{ fontSize:10, fontWeight:700, color:D.gold, minWidth:38, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                                              <div style={{ fontSize:9, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""}</div>
+                                              <div style={{ fontSize:10, fontWeight:700, color:D.gold, minWidth:38, textAlign:"right" }}>+${(o.ptsTotal * marcaValEf * (nActRf-1)).toFixed(0)}</div>
                                             </div>
                                           ))}
                                         </div>
@@ -11677,6 +11699,33 @@ function AdminApp({ onExit, torneoConfig = null }) {
               <button onClick={() => set(val+10)} style={{ width:30,height:30,borderRadius:"50%",border:`1px solid ${D.gold}`,background:D.goldDim,color:D.gold,cursor:"pointer",fontSize:18,display:"flex",alignItems:"center",justifyContent:"center" }}>+</button>
             </div>
           ))}
+        </Card>
+        <Card>
+          <SLabel>⭐ Ventaja Marcas por HC</SLabel>
+          <button onClick={() => setVentajaMarcasLocal(v => !v)}
+            style={{ width:"100%", padding:"12px", border:`2px solid ${ventajaMarcasLocal?D.gold:D.border}`, borderRadius:10, background:ventajaMarcasLocal?D.goldDim:"transparent", color:ventajaMarcasLocal?D.gold:D.textSub, fontSize:13, fontWeight:700, cursor:"pointer", letterSpacing:0.3, textAlign:"left", display:"flex", alignItems:"center", gap:10 }}>
+            <span style={{ fontSize:20 }}>{ventajaMarcasLocal?"⭐":"☆"}</span>
+            <div style={{ flex:1 }}>
+              <div>{ventajaMarcasLocal ? "Con Ventaja de Marcas activada" : "Sin ventaja de marcas"}</div>
+              <div style={{ fontSize:11, fontWeight:400, opacity:0.75, marginTop:2 }}>1 marca por cada 3 HC · jugadores con HC diferente se equilibran</div>
+            </div>
+          </button>
+          {ventajaMarcasLocal && sel.size >= 1 && (
+            <div style={{ marginTop:10 }}>
+              {dir.filter(p => sel.has(p.id)).slice().sort((a,b) => a.name.localeCompare(b.name)).map(p => {
+                const mv = marcasVentajaPorHC(p.hc ?? 0);
+                return (
+                  <div key={p.id} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"6px 0", borderBottom:`1px solid ${D.border}`, fontSize:12 }}>
+                    <span style={{ color:D.text, fontWeight:600 }}>{p.name}</span>
+                    <span style={{ color:D.textSub }}>HC {p.hc}</span>
+                    <span style={{ color:mv>0?D.gold:D.textDim, fontWeight:700, minWidth:60, textAlign:"right" }}>
+                      {mv > 0 ? `⭐×${mv} ventaja` : "— sin ventaja"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </Card>
         {gruposAdmin.length > 0 && (
           <Card>
@@ -12640,7 +12689,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
                   }),
                   eventos.length > 0 ? `` : null,
                   eventos.length > 0 ? `*⭐ Resumen de marcas:*` : null,
-                  ...calcMarcasOtorgadas(eventos).map(o => `  ⭐ ${o.name}: ${o.count} marca${o.count!==1?"s":""} · ${o.ptsTotal}pts ($${(o.ptsTotal*(marcaVal||10)).toFixed(0)})`),
+                  ...(() => { const nA = Math.max(nActivosMarcas(players),1); return calcMarcasOtorgadas(eventos).map(o => `  ⭐ ${o.name}: ${o.count} marca${o.count!==1?"s":""} (+$${(o.count*(marcaVal||10)*(nA-1)).toFixed(0)})`); })(),
                   eventos.length > 0 ? `_Detalle por hoyo:_` : null,
                   ...eventos.map(ev => `Hoyo ${ev.hole} — ${ev.label}: *${ev.playerName}*`),
                   ``,
