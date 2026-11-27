@@ -478,6 +478,14 @@ function calcMarcasResumen(players, marcas) {
     .map(p => p != null && typeof p === "object" ? p : null);
   const playsMarcas = (p) => p ? (p.opts ? p.opts.marcas !== false : true) : false;
   const eventos = [];
+  // Marcas de ventaja (otorgadas por HC) — se muestran primero como evento especial
+  safeP.forEach(p => {
+    if (!p || !playsMarcas(p)) return;
+    const mv = p.marcasVentaja ?? 0;
+    for (let i = 0; i < mv; i++) {
+      eventos.push({ hole: 0, label: "⭐ Ventaja HC", playerName: p.name, pts: 1 });
+    }
+  });
   const marcasArr = Array.isArray(marcas) ? marcas : Object.values(marcas||{});
   marcasArr.forEach((h, hi) => {
     if (!h) return;
@@ -954,7 +962,7 @@ function SpectatorView({ rondaId }) {
                 {/* Detalle hoyo por hoyo */}
                 {eventos.map((ev, i) => (
                   <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"6px 0", borderBottom:i<eventos.length-1?`1px solid ${D.border}`:"none" }}>
-                    <div style={{ fontSize:11, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
+                    <div style={{ fontSize:11, color:D.textDim, width:42 }}>{ev.hole>0?`Hoyo ${ev.hole}`:"HC"}</div>
                     <div style={{ flex:1, fontSize:12 }}>{ev.label}</div>
                     <div style={{ fontSize:12, fontWeight:700, color:D.gold }}>{ev.playerName}</div>
                   </div>
@@ -1246,7 +1254,7 @@ function SpectatorView({ rondaId }) {
               )}
               {eventos.map((ev, i) => (
                 <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"6px 0", borderBottom:i<eventos.length-1?`1px solid ${D.border}`:"none" }}>
-                  <div style={{ fontSize:11, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
+                  <div style={{ fontSize:11, color:D.textDim, width:42 }}>{ev.hole>0?`Hoyo ${ev.hole}`:"HC"}</div>
                   <div style={{ flex:1, fontSize:12 }}>{ev.label}</div>
                   <div style={{ fontSize:12, fontWeight:700, color:D.gold }}>{ev.playerName}</div>
                 </div>
@@ -3442,7 +3450,7 @@ function TorneoSpectator({ torneoId, appStyle, isAdmin = false, canClose = false
                     )}
                     {eventos.map((ev, i) => (
                       <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0" }}>
-                        <div style={{ fontSize:10, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
+                        <div style={{ fontSize:10, color:D.textDim, width:42 }}>{ev.hole>0?`Hoyo ${ev.hole}`:"HC"}</div>
                         <div style={{ flex:1, fontSize:11 }}>{ev.label}</div>
                         <div style={{ fontSize:11, fontWeight:700, color:D.gold }}>{ev.playerName}</div>
                       </div>
@@ -10812,17 +10820,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
       set(clubRef(`historial/${rondaId}`), cleanHistData)
         .catch(err => alert("Error guardando historial: " + err.message));
       set(ref(db, `historial/${rondaId}`), cleanHistData).catch(() => {});  // dual-write
-      // Fase 4: aplicar ajustes de HC automáticamente al directorio
-      try {
-        const hcConCambio = hc.filter(u => u.delta !== 0);
-        if (hcConCambio.length > 0) {
-          const dirActualizado = dir.map(p => {
-            const upd = hcConCambio.find(u => u.id === p.id);
-            return upd ? { ...p, hc: upd.after } : p;
-          });
-          saveDir(dirActualizado);
-        }
-      } catch(e) { /* no interrumpir el flujo si falla el HC */ }
+      // Fase 4: HC se aplica solo si el usuario confirma en pantalla de resultados (ver confirmHC)
       // Si estamos en modo torneo, también guardar en torneos
       if (torneoConfig) {
         const torneoHistKey = `${torneoConfig.torneoId}_${torneoConfig.grupoId}`;
@@ -10840,9 +10838,19 @@ function AdminApp({ onExit, torneoConfig = null }) {
     setScreen("res");
   };
 
-  const confirmHC = () => {
-    // Los HC ya se aplicaron automáticamente al finalizar la ronda.
-    // Este botón ahora solo sirve para salir a la pantalla de selección.
+  const confirmHC = (guardar = true) => {
+    if (guardar && results?.hcUpdates) {
+      try {
+        const hcConCambio = results.hcUpdates.filter(u => u.delta !== 0);
+        if (hcConCambio.length > 0) {
+          const dirActualizado = dir.map(p => {
+            const upd = hcConCambio.find(u => u.id === p.id);
+            return upd ? { ...p, hc: upd.after } : p;
+          });
+          saveDir(dirActualizado);
+        }
+      } catch(e) {}
+    }
     setSel(new Set()); setScreen("sel");
   };
 
@@ -11353,7 +11361,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
                         )}
                         {eventos.map((ev, i) => (
                           <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0" }}>
-                            <div style={{ fontSize:11, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
+                            <div style={{ fontSize:11, color:D.textDim, width:42 }}>{ev.hole>0?`Hoyo ${ev.hole}`:"HC"}</div>
                             <div style={{ flex:1, fontSize:12 }}>{ev.label}</div>
                             <div style={{ fontSize:12, fontWeight:700, color:D.gold }}>{ev.playerName}</div>
                           </div>
@@ -11620,7 +11628,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
                                       )}
                                       {eventos.map((ev,i) => (
                                         <div key={i} style={{ display:"flex", gap:6, padding:"3px 0", fontSize:11 }}>
-                                          <span style={{ color:D.textDim, width:38 }}>Hoyo {ev.hole}</span>
+                                          <span style={{ color:D.textDim, width:38 }}>{ev.hole>0?`Hoyo ${ev.hole}`:"HC"}</span>
                                           <span style={{ flex:1 }}>{ev.label}</span>
                                           <span style={{ fontWeight:700, color:D.gold }}>{ev.playerName}</span>
                                         </div>
@@ -12505,8 +12513,13 @@ function AdminApp({ onExit, torneoConfig = null }) {
             <SLabel>Resumen de marcas</SLabel>
             {players.map((pl, pi) => {
               const myMarcas = [];
+              // Marcas de ventaja por HC (si las hay)
+              const mv = pl.marcasVentaja ?? 0;
+              for (let i = 0; i < mv; i++) myMarcas.push({ hoyo: 0, label: "⭐ Ventaja HC", pts: 1 });
               marcas.forEach((hd, hi) => {
-                MARCAS_MULTI.forEach(m => { if (hd.multi[pi][m.key]) myMarcas.push({hoyo:hi+1,label:m.label,pts:m.pts}); });
+                if (!hd) return;
+                const multi = Array.isArray(hd.multi) ? hd.multi : Object.values(hd.multi||{});
+                MARCAS_MULTI.forEach(m => { if (multi[pi]?.[m.key]) myMarcas.push({hoyo:hi+1,label:m.label,pts:m.pts}); });
                 if (hd.oyes===pi) myMarcas.push({hoyo:hi+1,label:"📍 O'Yes",pts:1});
                 if (hd.regulation===pi) myMarcas.push({hoyo:hi+1,label:"🎯 Regulation",pts:1});
               });
@@ -12521,8 +12534,8 @@ function AdminApp({ onExit, torneoConfig = null }) {
                   {myMarcas.length>0 ? (
                     <div style={{ paddingLeft:36, display:"flex", flexWrap:"wrap", gap:6 }}>
                       {myMarcas.map((m,i) => (
-                        <div key={i} style={{ display:"flex", alignItems:"center", gap:4, padding:"3px 8px", background:D.surface, border:`1px solid ${D.border}`, borderRadius:12, fontSize:11 }}>
-                          <span>{m.label}</span><span style={{ color:D.textSub }}>H{m.hoyo}</span><span style={{ color:D.gold, fontWeight:700 }}>+{m.pts}pt</span>
+                        <div key={i} style={{ display:"flex", alignItems:"center", gap:4, padding:"3px 8px", background:D.surface, border:`1px solid ${m.hoyo===0?D.gold:D.border}`, borderRadius:12, fontSize:11 }}>
+                          <span>{m.label}</span>{m.hoyo>0&&<span style={{ color:D.textSub }}>H{m.hoyo}</span>}<span style={{ color:D.gold, fontWeight:700 }}>+{m.pts}pt</span>
                         </div>
                       ))}
                     </div>
@@ -12691,7 +12704,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
                   eventos.length > 0 ? `*⭐ Resumen de marcas:*` : null,
                   ...(() => { const nA = Math.max(nActivosMarcas(players),1); return calcMarcasOtorgadas(eventos).map(o => `  ⭐ ${o.name}: ${o.count} marca${o.count!==1?"s":""} (+$${(o.count*(marcaVal||10)*(nA-1)).toFixed(0)})`); })(),
                   eventos.length > 0 ? `_Detalle por hoyo:_` : null,
-                  ...eventos.map(ev => `Hoyo ${ev.hole} — ${ev.label}: *${ev.playerName}*`),
+                  ...eventos.map(ev => `${ev.hole>0?`Hoyo ${ev.hole}`:"HC"} — ${ev.label}: *${ev.playerName}*`),
                   ``,
                   `Ver detalles: ${window.location.origin}${window.location.pathname}?ronda=${rondaId}`
                 ].filter(Boolean).join("\n");
@@ -12712,7 +12725,13 @@ function AdminApp({ onExit, torneoConfig = null }) {
               <div style={{ fontSize:12, color:D.textSub }}>El administrador general del torneo confirmará los handicaps y cerrará el torneo cuando todos los grupos terminen.</div>
             </div>
           ) : (
-            <Btn onClick={confirmHC}>✅ Handicaps actualizados · Terminar</Btn>
+            <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+              <Btn onClick={() => confirmHC(true)}>✅ Guardar handicaps y terminar</Btn>
+              <button onClick={() => confirmHC(false)}
+                style={{ width:"100%", padding:"12px", border:`1px solid ${D.border}`, borderRadius:12, background:"transparent", color:D.textSub, fontSize:13, fontWeight:600, cursor:"pointer" }}>
+                Terminar sin guardar handicaps
+              </button>
+            </div>
           )}
           {torneoConfig ? (
             <div style={{ display:"flex", flexDirection:"column", gap:8, marginTop:8 }}>
