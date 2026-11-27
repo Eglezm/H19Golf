@@ -459,7 +459,8 @@ function calcMarcasPts(players, marcas) {
   const marcasArr = Array.isArray(marcas) ? marcas : Object.values(marcas||{});
   const safeP = players.map(p => p != null && typeof p === "object" ? p : {});
   return safeP.map((p, pi) => {
-    let pts = 0;
+    // Ventaja de marcas por HC (modo "Aleatorio con Ventaja Marcas")
+    let pts = p.marcasVentaja ?? 0;
     marcasArr.forEach(h => {
       if (!h) return;
       const multi = Array.isArray(h.multi) ? h.multi : Object.values(h.multi||{});
@@ -483,17 +484,46 @@ function calcMarcasResumen(players, marcas) {
     const multi = Array.isArray(h.multi) ? h.multi : Object.values(h.multi||{});
     MARCAS_MULTI.forEach(m => {
       safeP.forEach((p, pi) => {
-        if (p && multi[pi]?.[m.key] && playsMarcas(p)) eventos.push({ hole:hi+1, label:m.label, playerName:p.name });
+        if (p && multi[pi]?.[m.key] && playsMarcas(p)) eventos.push({ hole:hi+1, label:m.label, playerName:p.name, pts:m.pts });
       });
     });
-    if (h.oyes !== null && h.oyes !== undefined && playsMarcas(safeP[h.oyes])) eventos.push({ hole:hi+1, label:"⛳ O'Yes", playerName:safeP[h.oyes]?.name||"—" });
-    if (h.regulation !== null && h.regulation !== undefined && playsMarcas(safeP[h.regulation])) eventos.push({ hole:hi+1, label:"✅ Regulation", playerName:safeP[h.regulation]?.name||"—" });
+    if (h.oyes !== null && h.oyes !== undefined && playsMarcas(safeP[h.oyes])) eventos.push({ hole:hi+1, label:"⛳ O'Yes", playerName:safeP[h.oyes]?.name||"—", pts:1 });
+    if (h.regulation !== null && h.regulation !== undefined && playsMarcas(safeP[h.regulation])) eventos.push({ hole:hi+1, label:"✅ Regulation", playerName:safeP[h.regulation]?.name||"—", pts:1 });
   });
   return eventos.sort((a,b) => a.hole - b.hole);
 }
 
+// Agrupa eventos de marcas por jugador: [{name, count, ptsTotal}] ordenado por ptsTotal desc
+function calcMarcasOtorgadas(eventos) {
+  const map = {};
+  eventos.forEach(ev => {
+    if (!map[ev.playerName]) map[ev.playerName] = { name:ev.playerName, count:0, ptsTotal:0 };
+    map[ev.playerName].count += 1;
+    map[ev.playerName].ptsTotal += (ev.pts ?? 1);
+  });
+  return Object.values(map).sort((a,b) => b.ptsTotal - a.ptsTotal);
+}
+
+// Cuenta marcas otorgadas (eventos planos) por jugador — cada marca vale $marcaVal fijo
+function calcMarcasCount(players, marcas) {
+  const safeP = players.map(p => p != null && typeof p === "object" ? p : {});
+  const marcasArr = Array.isArray(marcas) ? marcas : Object.values(marcas||{});
+  return safeP.map((p, pi) => {
+    let count = 0;
+    marcasArr.forEach(h => {
+      if (!h) return;
+      const multi = Array.isArray(h.multi) ? h.multi : Object.values(h.multi||{});
+      MARCAS_MULTI.forEach(m => { if (multi[pi]?.[m.key]) count += 1; });
+      if (h.oyes === pi) count += 1;
+      if (h.regulation === pi) count += 1;
+    });
+    return count;
+  });
+}
+
 function calcMarcasMoney(players, marcas, marcaVal) {
   const safeP = players.map(p => p != null && typeof p === "object" ? p : { opts:{score:false,marcas:false} });
+  // Puntos ponderados: HiO=10, eagle=6, birdie=2, etc. — cada punto vale $marcaVal
   const pts = calcMarcasPts(safeP, marcas);
   const playsMarcas = safeP.map(p => {
     if (p.opts?.score === false) return false;
@@ -576,6 +606,35 @@ function calcMoney(players, scores, apuesta, extraPot = 0, nHoles = 18) {
   })};
 }
 
+// ── Marcas de ventaja por HC ──────────────────────────────────────────────
+// Regla: 1 punto de marca por cada 3 de HC (redondeado hacia abajo)
+// HC efectivo para este cálculo = HC real (ya viene el HC de la DB, no dividido)
+// Tope de HC "libre" (movible arriba/abajo): 6 en 9h, 12 en 18h
+// Jugadores con HC > tope libre (HC "bloqueado"): solo pueden bajar, no subir
+// hasta que alcancen HC ≤ 5 (9h) / HC ≤ 10 (18h), momento en que se desbloquean
+const HC_TOPE_LIBRE_9H  = 6;   // tope máximo normal 9 hoyos (antes 5)
+const HC_TOPE_LIBRE_18H = 12;  // tope máximo normal 18 hoyos (antes 10)
+const HC_DESBLOQUEO_9H  = 5;   // cuando HC baja a este valor, puede volver a subir
+const HC_DESBLOQUEO_18H = 10;
+
+// Devuelve cuántas marcas de ventaja corresponden al HC del jugador
+function marcasVentajaPorHC(hc) {
+  if (hc <= 2) return 0;
+  return Math.min(3, Math.floor(hc / 3));
+}
+
+// ¿Está este jugador en modo "HC bloqueado" (no puede subir)?
+// Se activa cuando el HC fue asignado por encima del tope libre
+// Se desbloquea cuando baja al umbral de desbloqueo
+function hcEstaBloqueado(p, nHoles) {
+  const tope = nHoles <= 9 ? HC_TOPE_LIBRE_9H : HC_TOPE_LIBRE_18H;
+  // El flag hcBloqueado se guarda en la DB; si no existe, se infiere del HC actual
+  if (p.hcBloqueado === true) return true;
+  if (p.hcBloqueado === false) return false;
+  // Sin flag: jugadores con HC > tope se consideran bloqueados por defecto
+  return (p.hc ?? 0) > tope;
+}
+
 function calcHC(players, scores, si = [], nHoles = 18) {
   // Protección: reemplazar nulls por objetos vacíos
   const safeP = players.map(p => p != null && typeof p === "object" ? p : { hc:0, id:`_null_${Math.random()}`, name:"" });
@@ -588,12 +647,11 @@ function calcHC(players, scores, si = [], nHoles = 18) {
   const deltas = {};
   safeP.forEach(p => { deltas[p.id] = 0; });
 
-  // Escala 18h siempre:
-  // HC 0 gana  → no baja, los demás suben +1 (18h) o +2 (9h), tope 10
-  // HC 1+ gana → baja -1 (18h) o -2 (9h), los demás no cambian
+  // Tope libre según número de hoyos
+  const hcTope = nHoles <= 9 ? HC_TOPE_LIBRE_9H : HC_TOPE_LIBRE_18H;
+  const hcDesbloqueo = nHoles <= 9 ? HC_DESBLOQUEO_9H : HC_DESBLOQUEO_18H;
   const deltaGanadorBaja = nHoles <= 9 ? 2 : 1;
   const deltaPerderSube  = nHoles <= 9 ? 2 : 1;
-  const hcTope = 10;
 
   let ganadorHC0 = false;
   ganadores.forEach(wi => {
@@ -602,15 +660,21 @@ function calcHC(players, scores, si = [], nHoles = 18) {
     if ((w.hc ?? 0) === 0) {
       ganadorHC0 = true;
     } else {
+      // Ganador siempre puede bajar (bloqueados o no)
       deltas[w.id] -= deltaGanadorBaja;
     }
   });
 
   if (ganadorHC0) {
     safeP.forEach((p, i) => {
-      if (!ganadores.includes(i) && (p.hc ?? 0) < hcTope) {
-        const nuevoHC = (p.hc ?? 0) + deltaPerderSube;
-        deltas[p.id] = Math.min(nuevoHC, hcTope) - (p.hc ?? 0);
+      if (!ganadores.includes(i)) {
+        const hcActual = p.hc ?? 0;
+        const bloqueado = hcEstaBloqueado(p, nHoles);
+        // Bloqueados no suben — solo los desbloqueados y dentro del tope
+        if (!bloqueado && hcActual < hcTope) {
+          const nuevoHC = hcActual + deltaPerderSube;
+          deltas[p.id] = Math.min(nuevoHC, hcTope) - hcActual;
+        }
       }
     });
   }
@@ -620,6 +684,12 @@ function calcHC(players, scores, si = [], nHoles = 18) {
     before: p.hc ?? 0,
     delta: deltas[p.id] ?? 0,
     after: Math.max(0, (p.hc ?? 0) + (deltas[p.id] ?? 0)),
+    // Si bajó al umbral de desbloqueo, quitar el bloqueo
+    hcBloqueado: (() => {
+      const hcNew = Math.max(0, (p.hc ?? 0) + (deltas[p.id] ?? 0));
+      if (p.hcBloqueado === true && hcNew <= hcDesbloqueo) return false; // se desbloquea
+      return p.hcBloqueado ?? false;
+    })(),
   }));
 }
 
@@ -798,7 +868,7 @@ function SpectatorView({ rondaId }) {
       const sm = noScore ? 0 : (r.money[i] ?? 0);
       const mm = noScore ? 0 : (mMoney[i] ?? 0);
       const tm = noScore ? 0 : (tMoney[i] ?? 0);
-      return { name:p.name, scoreMoney:sm, marcasMoney:mm, marcasPts: noScore ? 0 : (mPts[i]??0), tarjetasMoney:tm, tarjetasCount: noScore ? 0 : tCount[i], total:sm+mm+tm };
+      return { name:p.name, scoreMoney:sm, marcasMoney:mm, marcasPts: noScore ? 0 : (mPts[i]??0), marcasVentaja: p.marcasVentaja??0, tarjetasMoney:tm, tarjetasCount: noScore ? 0 : tCount[i], total:sm+mm+tm };
     }).sort((a,b)=>b.total-a.total);
   })();
 
@@ -841,16 +911,32 @@ function SpectatorView({ rondaId }) {
                   <div style={{ fontSize:13, fontWeight:700 }}>{p.name}</div>
                   <div style={{ fontSize:14, fontWeight:900, color:p.total>=0?D.success:D.danger }}>{p.total>=0?`+$${p.total}`:`-$${Math.abs(p.total)}`}</div>
                 </div>
-                <div style={{ fontSize:11, color:D.textSub }}>Score {"$"+String(p.scoreMoney)} · Marcas {"$"+String(p.marcasMoney)} ({p.marcasPts}pts) · Tarjetas {"$"+String(p.tarjetasMoney)} ({p.tarjetasCount})</div>
+                <div style={{ fontSize:11, color:D.textSub }}>Score {"$"+String(p.scoreMoney)} · Marcas {"$"+String(p.marcasMoney)} ({p.marcasPts}pts{p.marcasVentaja>0?` incl. ⭐×${p.marcasVentaja}`:""}) · Tarjetas {"$"+String(p.tarjetasMoney)} ({p.tarjetasCount})</div>
               </div>
             ))}
           </Card>
 
           {histData.marcas && histData.playerNames && (() => {
             const eventos = calcMarcasResumen(histData.playerNames.map((n,i)=>({name:n, opts:histData.playerOptsArr?.[i]})), histData.marcas);
+            const otorgadas = calcMarcasOtorgadas(eventos);
+            const marcaValHist = histData.marcaVal ?? 10;
             return eventos.length > 0 ? (
               <Card>
                 <SLabel>⭐ Resumen de marcas</SLabel>
+                {/* Marcas otorgadas por jugador */}
+                {otorgadas.length > 0 && (
+                  <div style={{ marginBottom:10, padding:"8px 10px", background:D.bg, borderRadius:8, border:`1px solid ${D.border}` }}>
+                    <div style={{ fontSize:10, fontWeight:700, color:D.gold, textTransform:"uppercase", letterSpacing:1, marginBottom:6 }}>Marcas otorgadas</div>
+                    {otorgadas.map((o,i) => (
+                      <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
+                        <div style={{ flex:1, fontSize:12, fontWeight:600 }}>{o.name}</div>
+                        <div style={{ fontSize:11, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
+                        <div style={{ fontSize:12, fontWeight:700, color:D.gold, minWidth:52, textAlign:"right" }}>${(o.ptsTotal * marcaValHist).toFixed(0)}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {/* Detalle hoyo por hoyo */}
                 {eventos.map((ev, i) => (
                   <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"6px 0", borderBottom:i<eventos.length-1?`1px solid ${D.border}`:"none" }}>
                     <div style={{ fontSize:11, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
@@ -1116,7 +1202,7 @@ function SpectatorView({ rondaId }) {
                   <div style={{ fontSize:13, fontWeight:700 }}>{p.name}</div>
                   <div style={{ fontSize:14, fontWeight:900, color:p.total>=0?D.success:D.danger }}>{p.total>=0?`+$${p.total}`:`-$${Math.abs(p.total)}`}</div>
                 </div>
-                <div style={{ fontSize:10, color:D.textSub }}>Score {"$"+String(p.scoreMoney)} · Marcas {"$"+String(p.marcasMoney)} ({p.marcasPts}pts) · Tarj {"$"+String(p.tarjetasMoney)} ({p.tarjetasCount})</div>
+                <div style={{ fontSize:10, color:D.textSub }}>Score {"$"+String(p.scoreMoney)} · Marcas {"$"+String(p.marcasMoney)} ({p.marcasPts}pts{p.marcasVentaja>0?` incl. ⭐×${p.marcasVentaja}`:""}) · Tarj {"$"+String(p.tarjetasMoney)} ({p.tarjetasCount})</div>
               </div>
             ))}
             <div style={{ fontSize:10, color:D.textDim, textAlign:"center", marginTop:6 }}>Los hoyos sin jugar se calculan como par</div>
@@ -1125,9 +1211,23 @@ function SpectatorView({ rondaId }) {
 
         {marcas && (() => {
           const eventos = calcMarcasResumen(players, marcas);
+          const otorgadas = calcMarcasOtorgadas(eventos);
+          const marcaValEf = marcaVal ?? 10;
           return eventos.length > 0 ? (
             <Card>
               <SLabel>⭐ Resumen de marcas</SLabel>
+              {otorgadas.length > 0 && (
+                <div style={{ marginBottom:10, padding:"8px 10px", background:D.bg, borderRadius:8, border:`1px solid ${D.border}` }}>
+                  <div style={{ fontSize:10, fontWeight:700, color:D.gold, textTransform:"uppercase", letterSpacing:1, marginBottom:6 }}>Marcas otorgadas</div>
+                  {otorgadas.map((o,i) => (
+                    <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
+                      <div style={{ flex:1, fontSize:12, fontWeight:600 }}>{o.name}</div>
+                      <div style={{ fontSize:11, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
+                      <div style={{ fontSize:12, fontWeight:700, color:D.gold, minWidth:52, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {eventos.map((ev, i) => (
                 <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"6px 0", borderBottom:i<eventos.length-1?`1px solid ${D.border}`:"none" }}>
                   <div style={{ fontSize:11, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
@@ -1601,7 +1701,7 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
   const [grupoFiltroSel, setGrupoFiltroSel] = useState(null); // grupo seleccionado para filtrar jugadores
   const [grupoActivo, setGrupoActivo] = useState(0);
   // Grupos aleatorios / RIC
-  const [modoGrupos, setModoGrupos] = useState("manual"); // "manual" | "aleatorio" | "ric"
+  const [modoGrupos, setModoGrupos] = useState("manual"); // "manual" | "aleatorio" | "marcas" | "ric"
   const [selAleatorio, setSelAleatorio] = useState(new Set()); // jugadores seleccionados (compartido aleatorio + RIC)
   const [nGruposAleatorio, setNGruposAleatorio] = useState(3);
   const [previewAleatorio, setPreviewAleatorio] = useState(null); // grupos aleatorios para preview
@@ -1647,6 +1747,31 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
   const confirmarAleatorio = () => {
     if (!previewAleatorio) return;
     setGrupos(previewAleatorio.map(g => ({ ...g })));
+    setModoGrupos("manual");
+    setPreviewAleatorio(null);
+  };
+
+  // ── Modo Marcas: aleatorio con ventajas de marcas por HC ──
+  const generarPreviewMarcas = () => {
+    const jugadores = dir.filter(p => selAleatorio.has(p.id));
+    if (jugadores.length < nGruposAleatorio) return;
+    const grupos = distribuirEnGrupos(jugadores, nGruposAleatorio);
+    // Calcular marcas de ventaja para preview
+    setPreviewAleatorio(grupos.map((ps, i) => ({
+      nombre: `Grupo ${i+1}`, id: null,
+      players: ps.map(p => ({ ...p, marcasVentaja: marcasVentajaPorHC(p.hc ?? 0) })),
+      hoyoSalida: i+1,
+      esModoMarcas: true,
+    })));
+  };
+
+  const confirmarMarcas = () => {
+    if (!previewAleatorio) return;
+    // Al confirmar, guardar la ventaja de marcas en cada jugador del grupo
+    setGrupos(previewAleatorio.map(g => ({
+      ...g,
+      players: g.players.map(p => ({ ...p, marcasVentaja: marcasVentajaPorHC(p.hc ?? 0) })),
+    })));
     setModoGrupos("manual");
     setPreviewAleatorio(null);
   };
@@ -1923,13 +2048,18 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
             <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
               <div style={{ display:"flex", gap:8 }}>
                 {[["manual","✋ Manual"],["aleatorio","🎲 Aleatorio"]].map(([k,l]) => (
-                  <button key={k} onClick={() => setModoGrupos(k)}
+                  <button key={k} onClick={() => { setModoGrupos(k); setPreviewAleatorio(null); }}
                     style={{ flex:1, padding:"10px", border:`1px solid ${modoGrupos===k?D.gold:D.border}`, borderRadius:10, background:modoGrupos===k?D.goldDim:"transparent", color:modoGrupos===k?D.gold:D.textSub, fontSize:12, fontWeight:700, cursor:"pointer" }}>
                     {l}
                   </button>
                 ))}
               </div>
-              <button onClick={() => setModoGrupos("ric")}
+              <button onClick={() => { setModoGrupos("marcas"); setPreviewAleatorio(null); }}
+                style={{ width:"100%", padding:"11px", border:`2px solid ${modoGrupos==="marcas"?D.gold:D.border}`, borderRadius:10, background:modoGrupos==="marcas"?D.goldDim:"transparent", color:modoGrupos==="marcas"?D.gold:D.textSub, fontSize:12, fontWeight:700, cursor:"pointer", letterSpacing:0.3 }}>
+                ⭐ Aleatorio con Ventaja Marcas
+                <span style={{ marginLeft:6, fontSize:10, opacity:0.7, fontWeight:400 }}>1 marca por cada 3 HC</span>
+              </button>
+              <button onClick={() => { setModoGrupos("ric"); setPreviewAleatorio(null); }}
                 style={{ width:"100%", padding:"11px", border:`2px solid ${modoGrupos==="ric"?D.gold:D.border}`, borderRadius:10, background:modoGrupos==="ric"?D.goldDim:"transparent", color:modoGrupos==="ric"?D.gold:D.textSub, fontSize:12, fontWeight:700, cursor:"pointer", letterSpacing:0.3 }}>
                 🎯 Balanceada RIC
                 <span style={{ marginLeft:6, fontSize:10, opacity:0.7, fontWeight:400 }}>Basada en historial</span>
@@ -2035,6 +2165,114 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
                     🔄 Volver a sortear
                   </button>
                   <button onClick={confirmarAleatorio}
+                    style={{ flex:1, padding:"10px", border:"none", borderRadius:10, background:D.gold, color:"#000", fontSize:12, fontWeight:700, cursor:"pointer" }}>
+                    ✓ Confirmar sorteo
+                  </button>
+                </div>
+              </Card>
+            )}
+          </>)}
+
+          {/* ── MODO MARCAS ── */}
+          {modoGrupos === "marcas" && (<>
+            <Card>
+              <SLabel>⭐ Ventaja de Marcas por HC</SLabel>
+              <div style={{ background:D.surface, borderRadius:8, padding:"10px 12px", marginBottom:10, fontSize:11, color:D.textSub }}>
+                <div style={{ fontWeight:700, color:D.gold, marginBottom:6 }}>Tabla de ventajas:</div>
+                {[[0,2,"— Sin ventaja"],[3,5,"⭐ 1 marca"],[6,8,"⭐⭐ 2 marcas"],[9,99,"⭐⭐⭐ 3 marcas"]].map(([min,max,label]) => (
+                  <div key={min} style={{ display:"flex", justifyContent:"space-between", padding:"2px 0" }}>
+                    <span>HC {min}{max<99?`–${max}`:"+"}:</span>
+                    <span style={{ fontWeight:700, color:min===0?D.textDim:D.gold }}>{label}</span>
+                  </div>
+                ))}
+              </div>
+              <SLabel>Seleccionar jugadores participantes</SLabel>
+              <div style={{ fontSize:11, color:D.textSub, marginBottom:8 }}>
+                {"Seleccionados: " + selAleatorio.size + " de " + dirFiltrado.length}
+              </div>
+              <div style={{ display:"flex", gap:6, marginBottom:8 }}>
+                <button onClick={() => setSelAleatorio(new Set(dirFiltrado.map(p=>p.id)))}
+                  style={{ fontSize:11, padding:"5px 10px", border:`1px solid ${D.gold}`, borderRadius:8, background:D.goldDim, color:D.gold, cursor:"pointer" }}>Todos</button>
+                <button onClick={() => setSelAleatorio(new Set())}
+                  style={{ fontSize:11, padding:"5px 10px", border:`1px solid ${D.border}`, borderRadius:8, background:"transparent", color:D.textSub, cursor:"pointer" }}>Ninguno</button>
+              </div>
+              <div style={{ maxHeight:240, overflowY:"auto" }}>
+                {dirFiltrado.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(p => {
+                  const sel = selAleatorio.has(p.id);
+                  const mv = marcasVentajaPorHC(p.hc ?? 0);
+                  return (
+                    <div key={p.id} onClick={() => {
+                      const s = new Set(selAleatorio);
+                      sel ? s.delete(p.id) : s.add(p.id);
+                      setSelAleatorio(s);
+                      setPreviewAleatorio(null);
+                    }} style={{ display:"flex", alignItems:"center", gap:10, padding:"8px 0", borderBottom:`1px solid ${D.border}`, cursor:"pointer" }}>
+                      <div style={{ width:22, height:22, borderRadius:6, border:`2px solid ${sel?D.gold:D.border}`, background:sel?D.goldDim:"transparent", display:"flex", alignItems:"center", justifyContent:"center", fontSize:12, color:D.gold, fontWeight:700 }}>
+                        {sel ? "✓" : ""}
+                      </div>
+                      <Avatar name={p.name} id={p.id} size={26} />
+                      <div style={{ flex:1, fontSize:13, fontWeight:600 }}>{p.name}</div>
+                      <div style={{ fontSize:11, color:D.textSub }}>HC {p.hc}</div>
+                      <div style={{ fontSize:12, color:D.gold, fontWeight:700, minWidth:28, textAlign:"right" }}>
+                        {mv > 0 ? "⭐".repeat(mv) : "—"}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+
+            {selAleatorio.size >= 2 && (
+              <Card>
+                <SLabel>Número de grupos</SLabel>
+                {selAleatorio.size < nGruposAleatorio && (
+                  <div style={{ padding:8, background:D.redBg, borderRadius:8, fontSize:11, color:D.danger, marginBottom:8 }}>
+                    ⚠️ No hay suficientes jugadores ({selAleatorio.size}) para {nGruposAleatorio} grupos
+                  </div>
+                )}
+                <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:12 }}>
+                  <button onClick={() => { setNGruposAleatorio(n=>Math.max(2,n-1)); setPreviewAleatorio(null); }}
+                    style={{ width:36,height:36,borderRadius:"50%",border:`1px solid ${D.border}`,background:D.surface,color:D.text,fontSize:20,cursor:"pointer",fontWeight:700 }}>-</button>
+                  <div style={{ flex:1, textAlign:"center" }}>
+                    <div style={{ fontSize:36, fontWeight:900, color:D.gold }}>{nGruposAleatorio}</div>
+                    <div style={{ fontSize:10, color:D.textSub }}>grupos</div>
+                  </div>
+                  <button onClick={() => { setNGruposAleatorio(n=>Math.min(selAleatorio.size,n+1)); setPreviewAleatorio(null); }}
+                    style={{ width:36,height:36,borderRadius:"50%",border:`1px solid ${D.gold}`,background:D.goldDim,color:D.gold,fontSize:20,cursor:"pointer",fontWeight:700 }}>+</button>
+                </div>
+                <button onClick={generarPreviewMarcas} disabled={selAleatorio.size < nGruposAleatorio}
+                  style={{ width:"100%", padding:"10px", border:`1px solid ${D.gold}`, borderRadius:10, background:D.goldDim, color:D.gold, fontSize:13, fontWeight:700, cursor:"pointer", opacity:selAleatorio.size<nGruposAleatorio?0.5:1 }}>
+                  🎲 Sortear con ventaja de marcas
+                </button>
+              </Card>
+            )}
+
+            {/* Preview modo marcas */}
+            {previewAleatorio && previewAleatorio[0]?.esModoMarcas && (
+              <Card style={{ border:`1px solid ${D.gold}44` }}>
+                <SLabel>Vista previa — Ventajas de Marcas</SLabel>
+                {previewAleatorio.map((g, i) => (
+                  <div key={i} style={{ padding:"8px 0", borderBottom:`1px solid ${D.border}` }}>
+                    <div style={{ fontSize:12, fontWeight:700, color:D.gold, marginBottom:4 }}>
+                      {g.nombre} — {g.players.length} jugadores
+                    </div>
+                    {g.players.map(p => {
+                      const mv = marcasVentajaPorHC(p.hc ?? 0);
+                      return (
+                        <div key={p.id} style={{ display:"flex", justifyContent:"space-between", fontSize:11, color:D.textSub, padding:"3px 8px" }}>
+                          <span>• {p.name} (HC {p.hc})</span>
+                          <span style={{ color:mv>0?D.gold:D.textDim, fontWeight:700 }}>{mv > 0 ? "⭐".repeat(mv) : "—"}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+                <div style={{ display:"flex", gap:8, marginTop:10 }}>
+                  <button onClick={generarPreviewMarcas}
+                    style={{ flex:1, padding:"10px", border:`1px solid ${D.border}`, borderRadius:10, background:"transparent", color:D.textSub, fontSize:12, cursor:"pointer" }}>
+                    🔄 Volver a sortear
+                  </button>
+                  <button onClick={confirmarMarcas}
                     style={{ flex:1, padding:"10px", border:"none", borderRadius:10, background:D.gold, color:"#000", fontSize:12, fontWeight:700, cursor:"pointer" }}>
                     ✓ Confirmar sorteo
                   </button>
@@ -3167,9 +3405,24 @@ function TorneoSpectator({ torneoId, appStyle, isAdmin = false, canClose = false
               {gMarcas && (() => {
                 const gPlayersClean = gPlayers.filter(p => p != null && typeof p === "object");
                 const eventos = calcMarcasResumen(gPlayersClean, gMarcas);
+                const otorgadas = calcMarcasOtorgadas(eventos);
+                const marcaValEf = torneo.marcaVal ?? 10;
                 return eventos.length > 0 ? (
                   <div style={{ marginTop:10, paddingTop:10, borderTop:`1px solid ${D.border}` }}>
                     <div style={{ fontSize:10, fontWeight:700, color:D.gold, textTransform:"uppercase", letterSpacing:1, marginBottom:6 }}>⭐ Marcas</div>
+                    {/* Otorgadas */}
+                    {otorgadas.length > 0 && (
+                      <div style={{ marginBottom:8, padding:"6px 8px", background:D.bg, borderRadius:6, border:`1px solid ${D.border}` }}>
+                        <div style={{ fontSize:9, fontWeight:700, color:D.gold, textTransform:"uppercase", letterSpacing:1, marginBottom:4 }}>Otorgadas</div>
+                        {otorgadas.map((o,i) => (
+                          <div key={i} style={{ display:"flex", alignItems:"center", gap:6, padding:"3px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
+                            <div style={{ flex:1, fontSize:11, fontWeight:600 }}>{o.name}</div>
+                            <div style={{ fontSize:10, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
+                            <div style={{ fontSize:11, fontWeight:700, color:D.gold, minWidth:44, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {eventos.map((ev, i) => (
                       <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0" }}>
                         <div style={{ fontSize:10, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
@@ -11052,7 +11305,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
                           {j.total>=0?`+$${j.total}`:`-$${Math.abs(j.total)}`}
                         </div>
                         <div style={{ fontSize:9, color:D.textDim }}>
-                          Score ${j.scoreMoney} · Marcas ${j.marcasMoney} ({j.marcasPts}pts) · Tarj ${j.tarjetasMoney} ({j.tarjetasCount})
+                          Score ${j.scoreMoney} · Marcas ${j.marcasMoney} ({j.marcasPts}pts{j.marcasVentaja>0?` incl. ⭐×${j.marcasVentaja}`:""}) · Tarj ${j.tarjetasMoney} ({j.tarjetasCount})
                         </div>
                       </div>
                     </div>
@@ -11060,9 +11313,23 @@ function AdminApp({ onExit, torneoConfig = null }) {
 
                   {r.marcas && r.playerNames && (() => {
                     const eventos = calcMarcasResumen(r.playerNames.map((n,i)=>({name:n, opts:r.playerOptsArr?.[i]})), r.marcas);
+                    const otorgadas = calcMarcasOtorgadas(eventos);
+                    const marcaValEf = r.marcaVal ?? 10;
                     return eventos.length > 0 ? (
                       <div style={{ marginTop:12 }}>
                         <div style={{ fontSize:11, fontWeight:700, color:D.textSub, marginBottom:6, textTransform:"uppercase", letterSpacing:1 }}>⭐ Resumen de marcas</div>
+                        {otorgadas.length > 0 && (
+                          <div style={{ marginBottom:8, padding:"6px 8px", background:D.surface, borderRadius:6, border:`1px solid ${D.border}` }}>
+                            <div style={{ fontSize:9, fontWeight:700, color:D.gold, textTransform:"uppercase", letterSpacing:1, marginBottom:4 }}>Otorgadas</div>
+                            {otorgadas.map((o,i) => (
+                              <div key={i} style={{ display:"flex", alignItems:"center", gap:6, padding:"3px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
+                                <div style={{ flex:1, fontSize:11, fontWeight:600 }}>{o.name}</div>
+                                <div style={{ fontSize:10, color:D.textSub }}>{o.count} marca{o.count!==1?"s":""} · {o.ptsTotal}pts</div>
+                                <div style={{ fontSize:11, fontWeight:700, color:D.gold, minWidth:44, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {eventos.map((ev, i) => (
                           <div key={i} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 0" }}>
                             <div style={{ fontSize:11, color:D.textDim, width:42 }}>Hoyo {ev.hole}</div>
@@ -11312,9 +11579,23 @@ function AdminApp({ onExit, torneoConfig = null }) {
                                 {rf.marcas && rf.playerNames && (() => {
                                   const ps = rf.playerNames.map(name=>({name,opts:{marcas:true}}));
                                   const eventos = calcMarcasResumen(ps, rf.marcas);
+                                  const otorgadas = calcMarcasOtorgadas(eventos);
+                                  const marcaValEf = rf.marcaVal ?? 10;
                                   return eventos.length > 0 ? (
                                     <div style={{ marginTop:8 }}>
                                       <div style={{ fontSize:10, fontWeight:700, color:D.textSub, marginBottom:4, textTransform:"uppercase" }}>⭐ Marcas</div>
+                                      {otorgadas.length > 0 && (
+                                        <div style={{ marginBottom:6, padding:"5px 7px", background:D.bg, borderRadius:5, border:`1px solid ${D.border}` }}>
+                                          <div style={{ fontSize:9, fontWeight:700, color:D.gold, textTransform:"uppercase", letterSpacing:1, marginBottom:3 }}>Otorgadas</div>
+                                          {otorgadas.map((o,i) => (
+                                            <div key={i} style={{ display:"flex", alignItems:"center", gap:6, padding:"2px 0", borderBottom:i<otorgadas.length-1?`1px solid ${D.border}44`:"none" }}>
+                                              <div style={{ flex:1, fontSize:10, fontWeight:600 }}>{o.name}</div>
+                                              <div style={{ fontSize:9, color:D.textSub }}>{o.count}x</div>
+                                              <div style={{ fontSize:10, fontWeight:700, color:D.gold, minWidth:38, textAlign:"right" }}>${(o.ptsTotal * marcaValEf).toFixed(0)}</div>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
                                       {eventos.map((ev,i) => (
                                         <div key={i} style={{ display:"flex", gap:6, padding:"3px 0", fontSize:11 }}>
                                           <span style={{ color:D.textDim, width:38 }}>Hoyo {ev.hole}</span>
@@ -12061,7 +12342,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
                     <td style={{ padding:"6px 3px", textAlign:"center", fontWeight:700, color:D.textSub, borderBottom:`1px solid ${D.border}`, minWidth:24 }}>HC</td>
                     <td style={{ padding:"6px 4px", textAlign:"center", fontWeight:700, color:"#1A5C24", borderBottom:`1px solid ${D.border}`, minWidth:34, borderLeft:`1px solid ${D.border}` }}>VS Par</td>
                     <td style={{ padding:"6px 4px", textAlign:"center", fontWeight:700, color:D.gold, borderBottom:`1px solid ${D.border}`, minWidth:40, borderLeft:`1px solid ${D.border}` }}>VS Par-HC</td>
-                    <td style={{ padding:"6px 3px", textAlign:"center", fontWeight:700, color:"#1A5C24", borderBottom:`1px solid ${D.border}`, minWidth:30, borderLeft:`1px solid ${D.border}` }}>MK pts</td>
+                    <td style={{ padding:"6px 3px", textAlign:"center", fontWeight:700, color:"#1A5C24", borderBottom:`1px solid ${D.border}`, minWidth:30, borderLeft:`1px solid ${D.border}` }}>MK</td>
                     <td style={{ padding:"6px 3px", textAlign:"center", fontWeight:700, color:"#1A5C24", borderBottom:`1px solid ${D.border}`, minWidth:38 }}>MK $</td>
                     <td style={{ padding:"6px 3px", textAlign:"center", fontWeight:700, color:D.danger, borderBottom:`1px solid ${D.border}`, minWidth:38, borderLeft:`1px solid ${D.border}` }}>TARJ $</td>
                     <td style={{ padding:"6px 4px", textAlign:"center", fontWeight:700, color:D.gold, borderBottom:`1px solid ${D.border}`, minWidth:48, borderLeft:`1px solid ${D.border}` }}>TOTAL $</td>
@@ -12125,7 +12406,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
               </div>
               {[
                 {icon:"📊",label:"Score",sub:`${p.bruto} bruto · HC ${nHoles<=9?Math.ceil(p.hc/2):p.hc} · ${p.net} neto`,val:p.scoreMoney},
-                {icon:"⭐",label:"Marcas",sub:`${p.pts} puntos · $${marcaVal} por punto`,val:p.marcasMoney},
+                {icon:"⭐",label:"Marcas",sub:`${p.pts}pts · $${marcaVal} por punto`,val:p.marcasMoney},
                 {icon:"🃏",label:"Tarjetas",sub:`${p.cards} tarjeta${p.cards!==1?"s":""} · $${tarjetaVal} por tarjeta`,val:p.tarjetasMoney},
                 ...(p.castigoMoney > 0 ? [{icon:"🚪",label:"Castigo abandono",sub:"Reparto del fondo de abandonos",val:p.castigoMoney}] : []),
               ].map((row, i, arr) => (
@@ -12359,6 +12640,8 @@ function AdminApp({ onExit, torneoConfig = null }) {
                   }),
                   eventos.length > 0 ? `` : null,
                   eventos.length > 0 ? `*⭐ Resumen de marcas:*` : null,
+                  ...calcMarcasOtorgadas(eventos).map(o => `  ⭐ ${o.name}: ${o.count} marca${o.count!==1?"s":""} · ${o.ptsTotal}pts ($${(o.ptsTotal*(marcaVal||10)).toFixed(0)})`),
+                  eventos.length > 0 ? `_Detalle por hoyo:_` : null,
                   ...eventos.map(ev => `Hoyo ${ev.hole} — ${ev.label}: *${ev.playerName}*`),
                   ``,
                   `Ver detalles: ${window.location.origin}${window.location.pathname}?ronda=${rondaId}`
