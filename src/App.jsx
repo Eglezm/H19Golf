@@ -879,8 +879,8 @@ function SpectatorView({ rondaId }) {
       return v===null||v===undefined ? par : v;
     }));
     const r = calcMoney(players, fullSc, apuesta, 0, svNHoles);
-    const mMoney = marcas ? calcMarcasMoney(players, marcas, marcaVal||0) : players.map(()=>0);
-    const mPtsRaw = marcas ? calcMarcasPts(players, marcas) : players.map(()=>0);
+    const mMoney = calcMarcasMoney(players, marcas||[], marcaVal||0);
+    const mPtsRaw = calcMarcasPts(players, marcas||[]);
     const mPts = players.map((p,i) => (p.opts?.marcas === false) ? 0 : mPtsRaw[i]);
     const tMoney = tarjetas ? calcTarjetasMoney(players, tarjetas, tarjetaVal||0) : players.map(()=>0);
     const tCount = players.map((p,i) => (p.opts?.tarjetas === false) ? 0 : (tarjetas ? TARJETAS.filter(t=>tarjetas[t.key]===i).length : 0));
@@ -2790,9 +2790,10 @@ function CerrarTorneoPanel({ torneoId, torneo, grupos, allPlayers, ranked, pars,
         // CRÍTICO: contar solo jugadores no-null para alinear con allPlayersLocal (que ya tiene nulls filtrados)
         const gPlCount = (Array.isArray(g.players)?g.players:Object.values(g.players||{})).filter(x=>x!=null&&typeof x==="object").length;
         const gPs = allPlayersLocal.slice(offset, offset + gPlCount);
-        const gMarcas = g.marcas?(Array.isArray(g.marcas)?g.marcas:Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h):null;
+        const gMarcas = g.marcas?(Array.isArray(g.marcas)?g.marcas:Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h):[];
         const gTarjetas = g.tarjetas||null;
-        if (gMarcas) {
+        // Calcular siempre: marcasVentaja valen aunque no haya marcas de hoyos
+        {
           const mm = calcMarcasMoney(gPs, gMarcas, torneo.marcaVal||10);
           gPs.forEach((_,pi)=>{ marcasMoneyArr[offset+pi]=mm[pi]; });
         }
@@ -3110,9 +3111,10 @@ function TorneoSpectator({ torneoId, appStyle, isAdmin = false, canClose = false
   const tarjetasMoneyMap = {};
   grupos.forEach(([gid, g]) => {
     const gPlayers = (Array.isArray(g.players) ? g.players : Object.values(g.players||{})).filter(x => x != null && typeof x === "object").map(p=>({...p, hc: p.hc ?? 0, opts: p.opts || {score:true,marcas:true,tarjetas:true}}));
-    const gMarcas = g.marcas ? (Array.isArray(g.marcas) ? g.marcas : Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h) : null;
+    const gMarcas = g.marcas ? (Array.isArray(g.marcas) ? g.marcas : Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h) : [];
     const gTarjetas = normalizeTarjetas(g.tarjetas);
-    if (gMarcas && gPlayers.length > 0) {
+    // Calcular siempre: marcasVentaja (en cada jugador) valen aunque no haya marcas de hoyos
+    if (gPlayers.length > 0) {
       const mm = calcMarcasMoney(gPlayers, gMarcas, torneo.marcaVal || 10);
       gPlayers.forEach((p, pi) => { marcasMoneyMap[`${gid}-${pi}`] = mm[pi]; });
     }
@@ -10721,8 +10723,8 @@ function AdminApp({ onExit, torneoConfig = null }) {
     const playersParaHC = players.filter(p => p.opts?.score !== false);
     const scoresParaHC = fullScores.filter((_, i) => players[i].opts?.score !== false);
     const hc = calcHC(playersParaHC, scoresParaHC, siParaHC, nHoles);
-    const marcasMoney = calcMarcasMoney(players, marcas, marcaVal);
-    const marcasPtsRaw = calcMarcasPts(players, marcas);
+    const marcasMoney = calcMarcasMoney(players, marcas||[], marcaVal);
+    const marcasPtsRaw = calcMarcasPts(players, marcas||[]);
     const marcasPts = players.map((p,i) => (p.opts?.marcas === false) ? 0 : marcasPtsRaw[i]);
     // Recalcular peorscore con scores COMPLETOS (total tiros - HC)
     const netosFinales = players.map((p,i) => {
