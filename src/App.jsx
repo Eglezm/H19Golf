@@ -1783,7 +1783,7 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
     // Calcular marcas de ventaja para preview
     setPreviewAleatorio(grupos.map((ps, i) => ({
       nombre: `Grupo ${i+1}`, id: null,
-      players: ps.map(p => ({ ...p, marcasVentaja: marcasVentajaPorHC(p.hc ?? 0) })),
+      players: ps.map(p => ({ ...p, marcasVentaja: marcasVentajaPorHC(nHoles <= 9 ? Math.ceil((p.hc ?? 0) / 2) : (p.hc ?? 0)) })),
       hoyoSalida: i+1,
       esModoMarcas: true,
     })));
@@ -1794,7 +1794,7 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
     // Al confirmar, guardar la ventaja de marcas en cada jugador del grupo
     setGrupos(previewAleatorio.map(g => ({
       ...g,
-      players: g.players.map(p => ({ ...p, marcasVentaja: marcasVentajaPorHC(p.hc ?? 0) })),
+      players: g.players.map(p => ({ ...p, marcasVentaja: marcasVentajaPorHC(nHoles <= 9 ? Math.ceil((p.hc ?? 0) / 2) : (p.hc ?? 0)) })),
     })));
     setModoGrupos("manual");
     setPreviewAleatorio(null);
@@ -2223,7 +2223,7 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
               <div style={{ maxHeight:240, overflowY:"auto" }}>
                 {dirFiltrado.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(p => {
                   const sel = selAleatorio.has(p.id);
-                  const mv = marcasVentajaPorHC(p.hc ?? 0);
+                  const mv = marcasVentajaPorHC(nHoles <= 9 ? Math.ceil((p.hc ?? 0) / 2) : (p.hc ?? 0));
                   return (
                     <div key={p.id} onClick={() => {
                       const s = new Set(selAleatorio);
@@ -2281,10 +2281,11 @@ function TorneoCrear({ onExit, onIniciarGrupo, appStyle, jugadorOrganizador }) {
                       {g.nombre} — {g.players.length} jugadores
                     </div>
                     {g.players.map(p => {
-                      const mv = marcasVentajaPorHC(p.hc ?? 0);
+                      const hcEfP = nHoles <= 9 ? Math.ceil((p.hc ?? 0) / 2) : (p.hc ?? 0);
+                      const mv = marcasVentajaPorHC(hcEfP);
                       return (
                         <div key={p.id} style={{ display:"flex", justifyContent:"space-between", fontSize:11, color:D.textSub, padding:"3px 8px" }}>
-                          <span>• {p.name} (HC {p.hc})</span>
+                          <span>• {p.name} (HC {hcEfP}{nHoles<=9?` de ${p.hc}`:""})</span>
                           <span style={{ color:mv>0?D.gold:D.textDim, fontWeight:700 }}>{mv > 0 ? "⭐".repeat(mv) : "—"}</span>
                         </div>
                       );
@@ -10495,7 +10496,7 @@ function AdminApp({ onExit, torneoConfig = null }) {
     const ps = dir.filter(p => sel.has(p.id)).map(p => ({
       ...p,
       opts: playerOpts[p.id] || {score:true, marcas:true, tarjetas:true},
-      ...(ventajaMarcasLocal ? { marcasVentaja: marcasVentajaPorHC(p.hc ?? 0) } : {}),
+      ...(ventajaMarcasLocal ? { marcasVentaja: marcasVentajaPorHC(nHoles <= 9 ? Math.ceil((p.hc ?? 0) / 2) : (p.hc ?? 0)) } : {}),
     }));
     const basePares = CAMPOS[campo].pares || Array(18).fill(4);
     const p = basePares.slice(0, nHoles);
@@ -11721,11 +11722,12 @@ function AdminApp({ onExit, torneoConfig = null }) {
           {ventajaMarcasLocal && sel.size >= 1 && (
             <div style={{ marginTop:10 }}>
               {dir.filter(p => sel.has(p.id)).slice().sort((a,b) => a.name.localeCompare(b.name)).map(p => {
-                const mv = marcasVentajaPorHC(p.hc ?? 0);
+                const hcEf9 = nHoles <= 9 ? Math.ceil((p.hc ?? 0) / 2) : (p.hc ?? 0);
+                const mv = marcasVentajaPorHC(hcEf9);
                 return (
                   <div key={p.id} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"6px 0", borderBottom:`1px solid ${D.border}`, fontSize:12 }}>
                     <span style={{ color:D.text, fontWeight:600 }}>{p.name}</span>
-                    <span style={{ color:D.textSub }}>HC {p.hc}</span>
+                    <span style={{ color:D.textSub }}>HC {hcEf9}{nHoles<=9?` (de ${p.hc})`:""}  </span>
                     <span style={{ color:mv>0?D.gold:D.textDim, fontWeight:700, minWidth:60, textAlign:"right" }}>
                       {mv > 0 ? `⭐×${mv} ventaja` : "— sin ventaja"}
                     </span>
