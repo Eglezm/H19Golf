@@ -652,8 +652,9 @@ function hcEstaBloqueado(p, nHoles) {
   // El flag hcBloqueado se guarda en la DB; si no existe, se infiere del HC actual
   if (p.hcBloqueado === true) return true;
   if (p.hcBloqueado === false) return false;
-  // Sin flag: jugadores con HC > tope se consideran bloqueados por defecto
-  return (p.hc ?? 0) > tope;
+  // Sin flag: comparar HC efectivo (ya en escala del torneo) contra el tope
+  const hcEf = nHoles <= 9 ? Math.ceil((p.hc ?? 0) / 2) : (p.hc ?? 0);
+  return hcEf > tope;
 }
 
 function calcHC(players, scores, si = [], nHoles = 18) {
