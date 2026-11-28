@@ -4714,6 +4714,20 @@ function H19() {
                         style={{ flex:1, padding:"9px 8px", border:`1px solid #4CAF50`, borderRadius:8, background:"transparent", color:"#4CAF50", fontSize:12, fontWeight:700, cursor:"pointer" }}>
                         🔑 Códigos
                       </button>
+                      <button onClick={async () => {
+                        if (!window.confirm(`¿Eliminar torneo "${t.nombre}"? Esta acción no se puede deshacer.`)) return;
+                        try {
+                          await remove(ref(db, `torneos/${t.id}`));
+                          // Limpiar códigos de grupo
+                          if (t.gruposConfig) {
+                            const gs = Array.isArray(t.gruposConfig) ? t.gruposConfig : Object.values(t.gruposConfig);
+                            for (const g of gs) { if (g.id) await remove(ref(db, `codigosGrupo/${g.id}`)).catch(()=>{}); }
+                          }
+                          if (savedTorneoAdmin?.torneoId === t.id) setSavedTorneoAdmin(null);
+                        } catch(e) { alert("Error al eliminar: " + e.message); }
+                      }} style={{ padding:"9px 10px", border:`1px solid ${D.danger}44`, borderRadius:8, background:"transparent", color:D.danger, fontSize:13, cursor:"pointer" }}>
+                        🗑️
+                      </button>
                     </div>
                   </div>
                 );
@@ -4734,6 +4748,23 @@ function H19() {
                 <button onClick={() => setMode("pin-torneo-codigos")}
                   style={{ flex:1, padding:"9px", border:`1px solid ${D.gold}`, borderRadius:8, background:"transparent", color:D.gold, fontSize:12, fontWeight:700, cursor:"pointer" }}>
                   🔑 Códigos
+                </button>
+                <button onClick={async () => {
+                  if (!window.confirm(`¿Eliminar torneo "${savedTorneoAdmin.nombre}"? Esta acción no se puede deshacer.`)) return;
+                  try {
+                    const tid = savedTorneoAdmin.torneoId;
+                    await remove(ref(db, `torneos/${tid}`));
+                    // Limpiar códigos de grupo
+                    const snap = await get(ref(db, `torneos/${tid}/gruposConfig`)).catch(()=>null);
+                    if (snap?.exists()) {
+                      const gs = snap.val();
+                      const arr = Array.isArray(gs) ? gs : Object.values(gs);
+                      for (const g of arr) { if (g.id) await remove(ref(db, `codigosGrupo/${g.id}`)).catch(()=>{}); }
+                    }
+                    setSavedTorneoAdmin(null);
+                  } catch(e) { alert("Error al eliminar: " + e.message); }
+                }} style={{ padding:"9px 10px", border:`1px solid ${D.danger}44`, borderRadius:8, background:"transparent", color:D.danger, fontSize:13, cursor:"pointer" }}>
+                  🗑️
                 </button>
               </div>
             </div>
