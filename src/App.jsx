@@ -537,6 +537,36 @@ function calcMarcasCount(players, marcas) {
   });
 }
 
+// Reconcilia birdie/eagle en marcas basándose en el score FINAL vs par.
+// Esto corrige el caso donde el score se ajustó después de avanzar de hoyo
+// (changeScore solo auto-detecta en el hoyo activo).
+// No toca oyes/regulation/sandy/holeout — esos son eventos manuales.
+function reconciliarMarcasBirdieEagle(marcas, scores, pars) {
+  if (!marcas || !scores || !pars) return marcas;
+  const marcasArr = Array.isArray(marcas) ? marcas : Object.values(marcas||{});
+  return marcasArr.map((h, hi) => {
+    if (!h) return h;
+    const par = pars[hi];
+    if (!par) return h;
+    const multi = Array.isArray(h.multi) ? h.multi : Object.values(h.multi||{});
+    const newMulti = multi.map((row, pi) => {
+      if (!row) return row;
+      const sc = scores[pi]?.[hi];
+      if (sc == null) return row; // sin score registrado: no tocar
+      const diff = sc - par;
+      let nr = { ...row };
+      // Recalcular birdie, eagle, holeinone basado en score final
+      nr.holeinone = sc === 1;
+      nr.eagle = !nr.holeinone && diff <= -2;
+      nr.birdie = !nr.holeinone && !nr.eagle && diff === -1;
+      // Si no es birdie/eagle/HiO, limpiar sandy/holeout si es bogey+
+      if (diff >= 1) { nr.sandy = false; nr.holeout = false; }
+      return nr;
+    });
+    return { ...h, multi: newMulti };
+  });
+}
+
 function calcMarcasMoney(players, marcas, marcaVal) {
   const safeP = players.map(p => p != null && typeof p === "object" ? p : { opts:{score:false,marcas:false} });
   // Puntos ponderados: birdie=2pts, eagle=6pts, HiO=10pts, oyes/regulation/ventaja=1pt cada uno
@@ -880,8 +910,9 @@ function SpectatorView({ rondaId }) {
       return v===null||v===undefined ? par : v;
     }));
     const r = calcMoney(players, fullSc, apuesta, 0, svNHoles);
-    const mMoney = calcMarcasMoney(players, marcas||[], marcaVal||0);
-    const mPtsRaw = calcMarcasPts(players, marcas||[]);
+    const marcasReconciled = reconciliarMarcasBirdieEagle(marcas||[], fullSc, pars);
+    const mMoney = calcMarcasMoney(players, marcasReconciled, marcaVal||0);
+    const mPtsRaw = calcMarcasPts(players, marcasReconciled);
     const mPts = players.map((p,i) => (p.opts?.marcas === false) ? 0 : mPtsRaw[i]);
     const tMoney = tarjetas ? calcTarjetasMoney(players, tarjetas, tarjetaVal||0) : players.map(()=>0);
     const tCount = players.map((p,i) => (p.opts?.tarjetas === false) ? 0 : (tarjetas ? TARJETAS.filter(t=>tarjetas[t.key]===i).length : 0));
@@ -1234,7 +1265,9 @@ function SpectatorView({ rondaId }) {
         )}
 
         {marcas && (() => {
-          const eventos = calcMarcasResumen(players, marcas);
+          const fullScDisp = players.map((_,i)=>pars.map((par,h)=>{const v=toArr(scores[i])[h];return(v===null||v===undefined)?par:v;}));
+          const marcasDispReconciled = reconciliarMarcasBirdieEagle(marcas, fullScDisp, pars);
+          const eventos = calcMarcasResumen(players, marcasDispReconciled);
           const otorgadas = calcMarcasOtorgadas(eventos);
           const marcaValEf = marcaVal ?? 10;
           const nActEf = Math.max(nActivosMarcas(players), 1);
@@ -2791,7 +2824,10 @@ function CerrarTorneoPanel({ torneoId, torneo, grupos, allPlayers, ranked, pars,
         // CRÍTICO: contar solo jugadores no-null para alinear con allPlayersLocal (que ya tiene nulls filtrados)
         const gPlCount = (Array.isArray(g.players)?g.players:Object.values(g.players||{})).filter(x=>x!=null&&typeof x==="object").length;
         const gPs = allPlayersLocal.slice(offset, offset + gPlCount);
-        const gMarcas = g.marcas?(Array.isArray(g.marcas)?g.marcas:Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h):[];
+        const gScRawClose = Array.isArray(g.scores)?g.scores:Object.values(g.scores||{});
+        const gFullScoresClose = gPs.map((_,li)=>pars.map((par,h)=>{const v=gScRawClose[li]?.[h];return(v===null||v===undefined)?par:v;}));
+        const gMarcasRawClose = g.marcas?(Array.isArray(g.marcas)?g.marcas:Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h):[];
+        const gMarcas = reconciliarMarcasBirdieEagle(gMarcasRawClose, gFullScoresClose, pars);
         const gTarjetas = g.tarjetas||null;
         // Calcular siempre: marcasVentaja valen aunque no haya marcas de hoyos
         {
@@ -2857,10 +2893,12 @@ function CerrarTorneoPanel({ torneoId, torneo, grupos, allPlayers, ranked, pars,
           // Usar los jugadores de allPlayersLocal para preservar opts correctos
           const gPsLocal = allPlayersLocal.slice(grpOffset, grpOffset + rawGPs.length);
           const gScRaw = Array.isArray(g.scores)?g.scores:Object.values(g.scores||{});
-          const gMarcas = g.marcas?(Array.isArray(g.marcas)?g.marcas:Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h):null;
+          const gMarcasRawFinal = g.marcas?(Array.isArray(g.marcas)?g.marcas:Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h):null;
           // CRÍTICO: usar índice original de Firebase para scores (antes de filtrar nulls)
           const rawGPsOrigIdx = rawGPsAll.map((p,i) => (p!=null&&typeof p==="object") ? i : -1).filter(i=>i>=0);
           const gFullScores = gPsLocal.map((_,li)=>{ const origIdx = rawGPsOrigIdx[li]; const r=Array.isArray(gScRaw[origIdx])?gScRaw[origIdx]:Object.values(gScRaw[origIdx]||{}); return pars.map((par,h)=>{const v=r[h];return(v===null||v===undefined)?par:v;}); });
+          // Reconciliar birdies/eagles: el score final manda sobre lo que se grabó en marcas
+          const gMarcas = reconciliarMarcasBirdieEagle(gMarcasRawFinal, gFullScores, pars);
           const ganRes = calcMoney(gPsLocal, gFullScores, torneo.apuesta||50);
           await set(ref(db, `torneos/${torneoId}/grupos/${gid}/resumenFinal`), {
             ganador: ganRes.fi.map(i=>gPsLocal[i].name).join(" · "),
@@ -3112,7 +3150,10 @@ function TorneoSpectator({ torneoId, appStyle, isAdmin = false, canClose = false
   const tarjetasMoneyMap = {};
   grupos.forEach(([gid, g]) => {
     const gPlayers = (Array.isArray(g.players) ? g.players : Object.values(g.players||{})).filter(x => x != null && typeof x === "object").map(p=>({...p, hc: p.hc ?? 0, opts: p.opts || {score:true,marcas:true,tarjetas:true}}));
-    const gMarcas = g.marcas ? (Array.isArray(g.marcas) ? g.marcas : Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h) : [];
+    const gScoresRawLive = Array.isArray(g.scores) ? g.scores : Object.values(g.scores||{});
+    const gFullScoresLive = gPlayers.map((_,li) => pars.map((par,h) => { const v=gScoresRawLive[li]?.[h]; return (v===null||v===undefined)?par:v; }));
+    const gMarcasRaw = g.marcas ? (Array.isArray(g.marcas) ? g.marcas : Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h) : [];
+    const gMarcas = reconciliarMarcasBirdieEagle(gMarcasRaw, gFullScoresLive, pars);
     const gTarjetas = normalizeTarjetas(g.tarjetas);
     // Calcular siempre: marcasVentaja (en cada jugador) valen aunque no haya marcas de hoyos
     if (gPlayers.length > 0) {
@@ -3410,7 +3451,9 @@ function TorneoSpectator({ torneoId, appStyle, isAdmin = false, canClose = false
         {grupos.map(([gid, g]) => {
           const gPlayers = Array.isArray(g.players) ? g.players : Object.values(g.players||{});
           const gScores = Array.isArray(g.scores) ? g.scores : Object.values(g.scores||{});
-          const gMarcas = g.marcas ? (Array.isArray(g.marcas) ? g.marcas : Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h) : null;
+          const gFullScoresDisp = gScores.map(row => pars.map((par,h)=>{const v=toArr(row)[h];return(v===null||v===undefined)?par:v;}));
+          const gMarcasRawDisp = g.marcas ? (Array.isArray(g.marcas) ? g.marcas : Object.values(g.marcas)).map(h=>h?({...h,multi:Array.isArray(h.multi)?h.multi:Object.values(h.multi||{})}):h) : null;
+          const gMarcas = reconciliarMarcasBirdieEagle(gMarcasRawDisp, gFullScoresDisp, pars);
           return (
             <Card key={gid}>
               <SLabel>🏌️ {g.nombre || `Grupo ${gid.slice(-3)}`} · Hoyo {(g.hole||0)+1}</SLabel>
@@ -10755,8 +10798,9 @@ function AdminApp({ onExit, torneoConfig = null }) {
     const playersParaHC = players.filter(p => p.opts?.score !== false);
     const scoresParaHC = fullScores.filter((_, i) => players[i].opts?.score !== false);
     const hc = calcHC(playersParaHC, scoresParaHC, siParaHC, nHoles);
-    const marcasMoney = calcMarcasMoney(players, marcas||[], marcaVal);
-    const marcasPtsRaw = calcMarcasPts(players, marcas||[]);
+    const marcasRecFin = reconciliarMarcasBirdieEagle(marcas||[], fullScores, pars);
+    const marcasMoney = calcMarcasMoney(players, marcasRecFin, marcaVal);
+    const marcasPtsRaw = calcMarcasPts(players, marcasRecFin);
     const marcasPts = players.map((p,i) => (p.opts?.marcas === false) ? 0 : marcasPtsRaw[i]);
     // Recalcular peorscore con scores COMPLETOS (total tiros - HC)
     const netosFinales = players.map((p,i) => {
