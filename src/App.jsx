@@ -721,11 +721,15 @@ function calcHC(players, scores, si = [], nHoles = 18) {
     safeP.forEach((p, i) => {
       if (!ganadores.includes(i)) {
         const hcActual = p.hc ?? 0;
+        // Comparar HC efectivo (en escala del torneo) contra el tope, igual que hcEstaBloqueado
+        const hcEf = hcEfectivo(p);
         const bloqueado = hcEstaBloqueado(p, nHoles);
-        // Bloqueados no suben — solo los desbloqueados y dentro del tope
-        if (!bloqueado && hcActual < hcTope) {
+        // Bloqueados no suben — solo los desbloqueados y cuyo HC efectivo está bajo el tope
+        // hcTopeRaw: el HC raw máximo que puede tener (en 18H = hcTope; en 9H = hcTope*2 porque ef=ceil(raw/2))
+        const hcTopeRaw = nHoles <= 9 ? hcTope * 2 : hcTope;
+        if (!bloqueado && hcEf < hcTope) {
           const nuevoHC = hcActual + deltaPerderSube;
-          deltas[p.id] = Math.min(nuevoHC, hcTope) - hcActual;
+          deltas[p.id] = Math.min(nuevoHC, hcTopeRaw) - hcActual;
         }
       }
     });
