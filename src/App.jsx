@@ -763,6 +763,26 @@ function calcOrden(players, scores, pars, currentHole) {
   });
 }
 
+// ─── EXPORTAR CSV ────────────────────────────────
+function exportarCSV(nombreArchivo, filas) {
+  // filas = [ [col1, col2, ...], ... ] — primera fila = encabezados
+  const esc = (v) => {
+    const s = String(v ?? "");
+    // Si contiene coma, comillas o salto de línea, rodear con comillas y escapar las internas
+    return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = filas.map(r => r.map(esc).join(",")).join("\n");
+  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" }); // BOM para Excel
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${nombreArchivo}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 // ─── SPLASH SCREEN ────────────────────────────────
 function SplashScreen({ phase, appStyle }) {
   const IMG = "https://images.unsplash.com/photo-1587174486073-ae5e5cff23aa?w=800&q=80";
@@ -9584,7 +9604,17 @@ function EstadisticasScreen({ onExit, appStyle }) {
                         <div style={{ fontSize:15, fontWeight:900, color:D.text }}>{grupoSel.nombre}</div>
                         <div style={{ fontSize:11, color:D.textSub }}>Últimas {nRondasGrupo} rondas por jugador</div>
                       </div>
-                      <div style={{ fontSize:22 }}>⭐</div>
+                      <button onClick={() => {
+                        const marcaCols = [...MARCAS_MULTI, {key:"oyes",label:"O'Yes"},{key:"regulation",label:"Regulation"}];
+                        const encabezados = ["Pos","Jugador","Rondas","Pts Total","Avg Pts", ...marcaCols.map(m=>m.label.replace(/[^\w\s]/g,"").trim())];
+                        const filas = [encabezados, ...rankingMarcasGrupo.map((j,idx) => [
+                          idx+1, j.nombre, j.rondasJugadas, j.ptsTotales, j.avgPts,
+                          ...marcaCols.map(m => j.conteos[m.key] ?? 0)
+                        ])];
+                        exportarCSV(`Marcas_${grupoSel.nombre}_${nRondasGrupo}rondas`, filas);
+                      }} style={{ display:"flex", alignItems:"center", gap:5, padding:"7px 12px", border:`1px solid ${D.gold}`, borderRadius:8, background:D.goldDim, color:D.gold, fontSize:12, fontWeight:700, cursor:"pointer" }}>
+                        📥 CSV
+                      </button>
                     </div>
                     {/* Leyenda de puntos */}
                     <div style={{ display:"flex", flexWrap:"wrap", gap:5, marginBottom:14, padding:"8px 10px", background:D.bg, borderRadius:10 }}>
@@ -9673,7 +9703,16 @@ function EstadisticasScreen({ onExit, appStyle }) {
                         <div style={{ fontSize:15, fontWeight:900, color:D.text }}>{grupoSel.nombre}</div>
                         <div style={{ fontSize:11, color:D.textSub }}>Últimas {nRondasGrupo} rondas por jugador</div>
                       </div>
-                      <div style={{ fontSize:22 }}>🃏</div>
+                      <button onClick={() => {
+                        const encabezados = ["Pos","Jugador","Rondas","Total Tarjetas","Avg", ...TARJETAS.map(t=>t.label.replace(/[^\w\s]/g,"").trim())];
+                        const filas = [encabezados, ...rankingTarjetasGrupo.map((j,idx) => [
+                          idx+1, j.nombre, j.rondasJugadas, j.tarjetaTotal, j.avgTarjetas,
+                          ...TARJETAS.map(t => j.conteos[t.key] ?? 0)
+                        ])];
+                        exportarCSV(`Tarjetas_${grupoSel.nombre}_${nRondasGrupo}rondas`, filas);
+                      }} style={{ display:"flex", alignItems:"center", gap:5, padding:"7px 12px", border:"1px solid #E57373", borderRadius:8, background:"#E5737322", color:"#E57373", fontSize:12, fontWeight:700, cursor:"pointer" }}>
+                        📥 CSV
+                      </button>
                     </div>
                     <div style={{ display:"flex", flexWrap:"wrap", gap:5, marginBottom:14, padding:"8px 10px", background:D.bg, borderRadius:10 }}>
                       {TARJETAS.map(t => (
@@ -9734,7 +9773,18 @@ function EstadisticasScreen({ onExit, appStyle }) {
                       <div style={{ fontSize:15, fontWeight:900, color:D.text }}>Rating Integral de Competitividad</div>
                       <div style={{ fontSize:11, color:D.textSub }}>{ricRanking.length} jugadores · mayor a menor</div>
                     </div>
-                    <div style={{ fontSize:22 }}>🎯</div>
+                    <button onClick={() => {
+                      const encabezados = ["Pos","Jugador","HC","RIC","HC Int.","WHC","Score","Dom.","Rondas","Torneos","Confiabilidad"];
+                      const filas = [encabezados, ...ricRanking.map((r,idx) => [
+                        idx+1, r.nombre, r.hc ?? "", r.ric,
+                        r.hiNorm ?? "", r.whcValido ? (r.whcNorm ?? "") : "",
+                        r.scoreNorm ?? "", r.domNorm ?? "",
+                        r.nRondas, r.nTorneos, r.confiabilidad
+                      ])];
+                      exportarCSV(`RIC_H19_${new Date().toISOString().slice(0,10)}`, filas);
+                    }} style={{ display:"flex", alignItems:"center", gap:5, padding:"7px 12px", border:`1px solid ${D.gold}`, borderRadius:8, background:D.goldDim, color:D.gold, fontSize:12, fontWeight:700, cursor:"pointer" }}>
+                      📥 CSV
+                    </button>
                   </div>
                   <div style={{ fontSize:10, color:D.textDim, marginTop:6, padding:"6px 8px", background:D.bg, borderRadius:8 }}>
                     RIC = HC Interno (45%) + WHC (25%) + Score (20%) + Dominancia (10%) · escala 0–100
